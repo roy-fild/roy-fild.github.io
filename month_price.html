@@ -149,6 +149,15 @@
         .chart-wrap { height:300px; }
         @media (max-width:700px) { .chart-wrap { height:250px; } }
 
+        .change-marker {
+            margin-left: 4px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .change-up { color: #8b0019; }
+        .change-down { color: #00245e; }
+        .change-neutral { color: #292929; }
     </style>
 </head>
 
@@ -249,6 +258,9 @@
             let trendChart = null;
             let csvFileIndex = [];
             const historyCache = new Map();
+            const previousByArea = new Map();
+            const populationFields = ["people", "인구수", "인구"];
+            const rateFields = ["전세가율", "전세가율(%)", "rate"];
 
             function invBgColor(val, type) {
                 if (!Number.isFinite(val) || val <= 0) {
@@ -411,6 +423,22 @@
                 };
             }
 
+            function comparisonKey(row) {
+                return JSON.stringify([getRegion(row), getArea(row)]);
+            }
+
+            function comparisonCell(value, previous, display = fmt(value), classes = "num") {
+                const comparable = Number.isFinite(value) && Number.isFinite(previous);
+                const direction = comparable && value > previous ? "up"
+                    : comparable && value < previous ? "down" : "neutral";
+                const marker = { up: "▲", down: "▼", neutral: "(-)" }[direction];
+                const label = { up: "상승", down: "하락", neutral: "보합 또는 비교 데이터 없음" }[direction];
+                return $("<td/>").addClass(classes).text(display).append(
+                    $("<span/>").addClass("change-marker change-" + direction).text(marker)
+                        .attr({ title: label, "aria-label": label })
+                );
+            }
+
             function passesInvRange(inv59, inv84, minV, maxV) {
                 const hasMin = Number.isFinite(minV);
                 const hasMax = Number.isFinite(maxV);
@@ -454,10 +482,9 @@
                 for (let i = 0; i < filtered.length; i++) {
                     const r = filtered[i];
 
-                    const pop = fmt(toNum(getField(r, ["people", "인구수", "인구"])));
-                    // const dem = fmt(toNum(getField(r, ["수요", "demand"])));
-                    const mm = fmt(r._c.mm);
-                    const js = fmt(r._c.js);
+                    const previous = previousByArea.get(comparisonKey(r));
+                    const previousValues = previous?._c || {};
+                    const rate = getField(r, rateFields);
 
                     const tr = $("<tr/>");
                     tr.attr("title", "클릭하면 투자금 추이를 봅니다");
@@ -478,27 +505,24 @@
                         })
                     );
                     tr.append($("<td class='key'/>").text(r._area));
-                    tr.append($("<td class='num'/>").text(pop));
-                    // tr.append($("<td class='num'/>").text(dem));
-                    tr.append($("<td class='num'/>").text(mm));
-                    tr.append($("<td class='num'/>").text(js));
-                    tr.append($("<td class='num'/>").text(fmtPct(getField(r, ["전세가율", "전세가율(%)", "rate"]))));
+                    tr.append(comparisonCell(
+                        toNum(getField(r, populationFields)), toNum(getField(previous, populationFields))
+                    ));
+                    tr.append(comparisonCell(r._c.mm, previousValues.mm));
+                    tr.append(comparisonCell(r._c.js, previousValues.js));
+                    tr.append(comparisonCell(toNum(rate), toNum(getField(previous, rateFields)), fmtPct(rate)));
 
-                    tr.append($("<td class='num'/>").text(fmt(r._c.m59)));
-                    tr.append($("<td class='num'/>").text(fmt(r._c.j59)));
-                    tr.append($("<td class='num'/>").text(fmt(r._c.m84)));
-                    tr.append($("<td class='num'/>").text(fmt(r._c.j84)));
-                    tr.append(
-                        $("<td class='num inv-cell inv59-bg'/>")
-                        .text(fmt(r._c.inv59))
-                        .css("background-color", invBgColor(r._c.inv59, "59"))
-                    );
+                    for (const field of ["m59", "j59", "m84", "j84"]) {
+                        tr.append(comparisonCell(r._c[field], previousValues[field]));
+                    }
 
-                    tr.append(
-                        $("<td class='num inv-cell inv84-bg'/>")
-                        .text(fmt(r._c.inv84))
-                        .css("background-color", invBgColor(r._c.inv84, "84"))
-                    );
+                    for (const size of ["59", "84"]) {
+                        const field = "inv" + size;
+                        const value = r._c[field];
+                        tr.append(comparisonCell(
+                            value, previousValues[field], fmt(value), "num inv-cell inv" + size + "-bg"
+                        ).css("background-color", invBgColor(value, size)));
+                    }
                     $tb.append(tr);
                 }
 
@@ -582,7 +606,8 @@
 
     return {
         url: PAGES_BASE + latest.name + `?t=${Date.now()}`,
-        yyyymmdd: latest.yyyymmdd
+        yyyymmdd: latest.yyyymmdd,
+        previous: csvFiles[1]
     };
 }
 
@@ -726,8 +751,18 @@
                         return;
                     }
 
-                    // 디버그(필요하면 콘솔에서 헤더 확인)
-                    // console.log(Object.keys(rows[0] || {}));
+                    if (latest.previous) {
+                        try {
+                            const previousRows = await loadCsvRows(latest.previous);
+                            for (const row of previousRows) {
+                                if (getRegion(row) && getArea(row)) {
+                                    previousByArea.set(comparisonKey(row), { ...row, _c: compute(row) });
+                                }
+                            }
+                        } catch (err) {
+                            console.warn("비교 CSV 로딩 실패:", latest.previous.name, err);
+                        }
+                    }
 
                     $("#status").text("CSV 로딩 완료: " + rows.length.toLocaleString("en-US") + "행 (최신: " + (dot || latest.yyyymmdd) + ")");
                     initUI();
