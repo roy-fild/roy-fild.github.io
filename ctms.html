@@ -21,6 +21,7 @@ button{cursor:pointer;font-weight:650}button:disabled{opacity:.5;cursor:default}
 .toolbar,.chosen,.legend{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .toolbar{margin-top:13px}.chosen{margin-top:13px}.chosen:empty{display:none}
 .chip{background:#e8f3f1;border-color:#c2dcd8;min-height:34px;font-size:13px}
+.chart-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
 .legend{margin-top:16px;gap:8px 16px;font-size:13px}
 .swatch{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:6px}
 .graph{display:flex;margin-top:22px}.axis{position:relative;height:270px;width:50px;flex:none;color:var(--muted);font-size:12px}
@@ -66,7 +67,11 @@ a{color:var(--accent)}#source-link{margin-left:8px}
   </div>
 </section>
 <section class="panel" aria-labelledby="chart-title">
-  <h2 id="chart-title">지역별 교통수단 이용 비율</h2>
+  <div class="chart-heading">
+    <h2 id="chart-title">지역별 교통수단 이용 비율</h2>
+    <button id="copy-chart" type="button" disabled>그래프 복사</button>
+  </div>
+  <p id="copy-status" class="note" role="status" hidden></p>
   <p class="note">막대는 표시된 교통수단의 합계를 100%로 환산합니다. 구간에 마우스를 올리면 원본 비율을 볼 수 있어요.</p>
   <div id="chart"></div>
   <div id="legend" class="legend" aria-label="교통수단 범례"></div>
@@ -228,9 +233,115 @@ $(function () {
       chosen.append(element("button", label(region) + " ×", "chip")
         .attr({type:"button", "data-id":region.id, "aria-label":label(region) + " 선택 취소"}));
     }
+    $("#copy-chart").prop("disabled", !rows.length);
+    $("#copy-status").prop("hidden", true).text("");
     drawChart(rows);
     drawTable(rows);
   }
+
+  function chartImage(rows) {
+    const canvas = document.createElement("canvas");
+    const width = Math.max(780, 86 + rows.length * 164);
+    const height = 500;
+    const scale = Math.min(2, 30000 / width);
+    canvas.width = Math.floor(width * scale);
+    canvas.height = Math.floor(height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(canvas.width / width, canvas.height / height);
+    const font = 'system-ui, "Malgun Gothic", sans-serif';
+    const left = 62;
+    const right = width - 24;
+    const top = 78;
+    const bottom = 348;
+    const columnWidth = (right - left) / rows.length;
+    const barWidth = Math.min(64, columnWidth * .52);
+    const oneProvince = new Set(rows.map(region => region.province)).size === 1;
+
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = "#183043";
+    ctx.font = "700 23px " + font;
+    ctx.fillText($("#chart-title").text() + " · 2020년", 24, 40);
+    ctx.textBaseline = "middle";
+    ctx.font = "13px " + font;
+    ctx.textAlign = "right";
+    for (let tick = 0; tick <= 100; tick += 20) {
+      const y = bottom - (bottom - top) * tick / 100;
+      ctx.fillStyle = "#dce5e9";
+      ctx.fillRect(left, y, right - left, 1);
+      ctx.fillStyle = "#526677";
+      ctx.fillText(tick + "%", left - 9, y);
+    }
+    ctx.textAlign = "center";
+    rows.forEach((region, i) => {
+      const x = left + (i + .5) * columnWidth;
+      const sum = region.rates.reduce((total, value) => total + (value ?? 0), 0);
+      let y = bottom;
+      region.rates.forEach((value, index) => {
+        if (!value) return;
+        const ratio = value / sum;
+        const segmentHeight = (bottom - top) * ratio;
+        y -= segmentHeight;
+        const [color, ink] = palette[index];
+        ctx.fillStyle = color;
+        ctx.fillRect(x - barWidth / 2, y, barWidth, segmentHeight);
+        if (ratio >= .06) {
+          ctx.fillStyle = ink;
+          ctx.font = "700 12px " + font;
+          ctx.fillText(percent(value, 0), x, y + segmentHeight / 2);
+        }
+      });
+      const name = region.district === "전체" ? region.province + " 전체" : region.district;
+      ctx.fillStyle = "#183043";
+      ctx.font = "13px " + font;
+      ctx.fillText(name, x, bottom + 18, columnWidth - 8);
+      if (!oneProvince && region.district !== "전체") {
+        ctx.fillStyle = "#526677";
+        ctx.font = "11px " + font;
+        ctx.fillText(region.province, x, bottom + 36, columnWidth - 8);
+      }
+    });
+    ctx.textAlign = "left";
+    ctx.font = "13px " + font;
+    modes.forEach((mode, index) => {
+      const x = 24 + (index % 5) * 145;
+      const y = 422 + Math.floor(index / 5) * 23;
+      ctx.fillStyle = palette[index][0];
+      ctx.fillRect(x, y - 6, 12, 12);
+      ctx.fillStyle = "#183043";
+      ctx.fillText(mode, x + 18, y);
+    });
+    ctx.fillStyle = "#526677";
+    ctx.font = "11px " + font;
+    ctx.fillText("통계청 인구총조사 · 막대는 표시된 교통수단의 합계를 100%로 환산", 24, 480);
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG 생성 실패")), "image/png");
+    });
+  }
+
+  $("#copy-chart").on("click", async function () {
+    const rows = Array.from(selected, id => byId.get(id));
+    if (!rows.length) return;
+    const status = $("#copy-status").prop("hidden", false).text("그래프 이미지를 만드는 중입니다.");
+    try {
+      const image = chartImage(rows);
+      try {
+        if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.write([new ClipboardItem({"image/png": image})]);
+        status.text("그래프를 복사했어요. 원하는 곳에 붙여넣으세요.");
+      } catch {
+        const url = URL.createObjectURL(await image);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "ctms_2020_chart.png";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        status.text("클립보드에 복사할 수 없어 그래프를 PNG로 저장했어요.");
+      }
+    } catch {
+      status.text("그래프 이미지를 만들지 못했어요. 다시 시도해 주세요.");
+    }
+  });
 
   $("#search").on("input", function () {
     if (this.value.trim()) $("#province").val("");
