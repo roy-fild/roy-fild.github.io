@@ -125,7 +125,7 @@ $(function () {
     return {headers, nextRegions};
   }
 
-  function loadRows(matrix, setDefaults = false) {
+  function loadRows(matrix) {
     const {headers, nextRegions} = readRows(matrix);
     const previousProvince = $("#province").val();
     modes = headers;
@@ -136,11 +136,7 @@ $(function () {
     for (const province of new Set(regions.map(region => region.province))) {
       provinceSelect.append(element("option", province).val(province));
     }
-    if (setDefaults) {
-      const example = regions.filter(region => region.province === "강원도");
-      for (const region of example.length ? example : regions.slice(0, 1)) selected.add(region.id);
-      provinceSelect.val(example.length ? "강원도" : "");
-    } else if (previousProvince != null) {
+    if (previousProvince != null) {
       provinceSelect.val(previousProvince);
       if (provinceSelect.val() === null) provinceSelect.val("");
     }
@@ -162,8 +158,9 @@ $(function () {
         .val(region.id).prop("disabled", isSelected));
     }
     const enabled = matches.filter(region => !selected.has(region.id));
-    const choice = enabled.find(region => region.id === previous) ?? enabled[0];
-    if (!choice) options.prepend(element("option", matches.length ? "추가할 지역 없음" : "검색 결과 없음").val(""));
+    const choice = enabled.find(region => region.id === previous) ?? (query ? enabled[0] : undefined);
+    const placeholder = enabled.length ? "시군구 선택" : matches.length ? "추가할 지역 없음" : "검색 결과 없음";
+    options.prepend(element("option", placeholder).val(""));
     options.val(choice?.id ?? "");
     $("#add").prop("disabled", !choice);
     $("#reset").prop("disabled", !selected.size && !province && !query);
@@ -261,12 +258,12 @@ $(function () {
   });
   $("#reset").on("click", function () {
     selected.clear();
-    $("#province,#search").val("");
+    $("#province,#region,#search").val("");
     update();
     $("#search").trigger("focus");
   });
 
-  loadRows(snapshot, true);
+  loadRows(snapshot);
   $("#status").text("GitHub 엑셀을 확인 중입니다. 첨부본 데이터를 표시하고 있어요.");
   let attempted = false;
   async function syncWorkbook() {
