@@ -38,7 +38,7 @@ import org.json.JSONObject;
  * Java 17+, org.json dependency from the existing project.
  */
 public class ObserverTracking {
-    private static final String OBSERVER_LIST_URL = "https://roy-fild.github.io/gain/observer/observer_list.csv";
+    private static final String OBSERVER_LIST_URL = "https://roy-fild.github.io/gain/observer/csv/observer_list.csv";
     // 목록 주소를 비우면 아래 단지 ID를 직접 조회합니다.
     private static final String COMPLEX_ID = "";
     private static final String NAVER = "https://fin.land.naver.com/front-api/v1/complex";
